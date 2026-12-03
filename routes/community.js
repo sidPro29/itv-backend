@@ -159,7 +159,7 @@ router.get('/members', auth, async (req, res) => {
       return res.status(403).json({ msg: 'Active Community subscription required to access community' });
     }
 
-    const isCurrentVerified = currentUser.verificationStatus === 'verified';
+    const isCurrentVerified = currentUser.verificationStatus === 'verified' || currentUser.role === 'admin' || currentUser.role === 'superAdmin';
     const { category, search } = req.query;
 
     const myBlocked = currentUser.blockedUsers || [];
@@ -243,7 +243,7 @@ router.get('/members/:id', auth, async (req, res) => {
     const isBlockedByMe = (currentUser.blockedUsers || []).map(id => id.toString()).includes(targetMember._id.toString());
     const isBlockedByTarget = (targetMember.blockedUsers || []).map(id => id.toString()).includes(currentUser._id.toString());
 
-    const isCurrentVerified = currentUser.verificationStatus === 'verified';
+    const isCurrentVerified = currentUser.verificationStatus === 'verified' || currentUser.role === 'admin' || currentUser.role === 'superAdmin';
     const mProfile = targetMember.communityProfile || {};
     const vis = mProfile.visibilitySettings || {};
     const isSelf = currentUser._id.toString() === targetMember._id.toString();
@@ -259,7 +259,7 @@ router.get('/members/:id', auth, async (req, res) => {
     const hasPlan = hasAnyActivePlan(currentUser);
 
     const canViewField = (fieldKey) => {
-      if (isSelf) return true;
+      if (isSelf || currentUser.role === 'admin' || currentUser.role === 'superAdmin') return true;
       const rule = vis[fieldKey] || { planHolders: true, friends: true };
       const allowPlan = rule.planHolders !== false;
       const allowFriend = rule.friends !== false;
