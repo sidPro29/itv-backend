@@ -125,7 +125,9 @@ router.post('/purchase', auth, async (req, res) => {
     }
 
     // Check verification badge level requirement for community plans
-    if (plan.requiredBadge && plan.requiredBadge !== 'none') {
+    // Note: Entry-level 'enthusiast' tier is open to newly signed-up users so they can proceed to Home,
+    // while 'professional' and 'entrepreneur' strictly require their respective verified badges.
+    if (plan.requiredBadge && plan.requiredBadge !== 'none' && plan.requiredBadge !== 'enthusiast') {
       const badgeHierarchy = { none: 0, enthusiast: 1, professional: 2, entrepreneur: 3 };
       const userBadgeLevel = badgeHierarchy[user.verificationBadge || 'none'] || 0;
       const requiredLevel = badgeHierarchy[plan.requiredBadge] || 1;
@@ -170,7 +172,7 @@ router.post('/purchase', auth, async (req, res) => {
     });
     await purchase.save();
 
-    // Update User profile
+    // Update User profile with cross-platform complementary plan (preserving activePlans structure for TV & mobile)
     const expiryDate = new Date();
     if (plan.billingCycle === 'Yearly') {
       expiryDate.setFullYear(expiryDate.getFullYear() + 1);
@@ -178,24 +180,66 @@ router.post('/purchase', auth, async (req, res) => {
       expiryDate.setMonth(expiryDate.getMonth() + 1);
     }
 
-    user.activePlans = [{
-      planName: plan.name,
-      planId: plan._id,
-      expiryDate
-    }];
+    const isCommunityPlan = plan.type === 'community' || (plan.name || '').toLowerCase().includes('space');
+    const tierOrder = { free: 0, enthusiast: 1, basic: 1, professional: 2, plus: 2, entrepreneur: 3, pro: 3 };
 
-    // Also sync community subscription tier if purchasing a community/space plan
-    if (plan.type === 'community' || plan.name.toLowerCase().includes('space')) {
-      const tier = plan.name.toLowerCase().includes('entrepreneur') 
-        ? 'entrepreneur' 
-        : plan.name.toLowerCase().includes('professional') 
-        ? 'professional' 
+    if (isCommunityPlan) {
+      const tier = (plan.name || '').toLowerCase().includes('entrepreneur')
+        ? 'entrepreneur'
+        : (plan.name || '').toLowerCase().includes('professional')
+        ? 'professional'
         : 'enthusiast';
-      
+
       user.communitySubscription = {
         tier,
         expiryDate,
         unlockedMembers: user.communitySubscription?.unlockedMembers || []
+      };
+
+      // Grant complementary minimum Interplanetary plan with the same duration (keep existing higher/longer web plan if active)
+      const now = new Date();
+      const hasLongerWebPlan = (user.activePlans || []).some(
+        ap => ap.expiryDate && new Date(ap.expiryDate) >= expiryDate
+      );
+      if (!hasLongerWebPlan) {
+        let minWebPlan = await Plan.findOne({
+          type: { $nin: ['community', 'adsPlan'] },
+          billingCycle: plan.billingCycle
+        }).sort({ amount: 1 });
+        if (!minWebPlan) {
+          minWebPlan = await Plan.findOne({ type: { $nin: ['community', 'adsPlan'] } }).sort({ amount: 1 });
+        }
+        if (minWebPlan) {
+          user.activePlans = [{
+            planName: minWebPlan.name,
+            planId: minWebPlan._id,
+            expiryDate
+          }];
+        }
+      }
+    } else {
+      // Interplanetary plan purchased -> keep exact activePlans structure for TV & mobile compatibility
+      user.activePlans = [{
+        planName: plan.name,
+        planId: plan._id,
+        expiryDate
+      }];
+
+      // Grant complementary minimum Community plan ('enthusiast') with the same duration
+      const existingComm = user.communitySubscription || {};
+      const existingCommActive = existingComm.tier && existingComm.tier !== 'free' &&
+        (!existingComm.expiryDate || new Date(existingComm.expiryDate) > new Date());
+      const finalTier = existingCommActive && (tierOrder[existingComm.tier] || 0) > 1
+        ? existingComm.tier
+        : 'enthusiast';
+      const finalExpiry = existingCommActive && existingComm.expiryDate && new Date(existingComm.expiryDate) > expiryDate
+        ? existingComm.expiryDate
+        : expiryDate;
+
+      user.communitySubscription = {
+        tier: finalTier,
+        expiryDate: finalExpiry,
+        unlockedMembers: existingComm.unlockedMembers || []
       };
     }
 
@@ -234,7 +278,7 @@ router.post('/confirm-purchase', auth, async (req, res) => {
     });
     await purchase.save();
 
-    // Update User profile
+    // Update User profile with cross-platform complementary plan (preserving activePlans structure for TV & mobile)
     const expiryDate = new Date();
     if (plan.billingCycle === 'Yearly') {
       expiryDate.setFullYear(expiryDate.getFullYear() + 1);
@@ -242,24 +286,66 @@ router.post('/confirm-purchase', auth, async (req, res) => {
       expiryDate.setMonth(expiryDate.getMonth() + 1);
     }
 
-    user.activePlans = [{
-      planName: plan.name,
-      planId: plan._id,
-      expiryDate
-    }];
+    const isCommunityPlan = plan.type === 'community' || (plan.name || '').toLowerCase().includes('space');
+    const tierOrder = { free: 0, enthusiast: 1, basic: 1, professional: 2, plus: 2, entrepreneur: 3, pro: 3 };
 
-    // Also sync community subscription tier if purchasing a community/space plan
-    if (plan.type === 'community' || plan.name.toLowerCase().includes('space')) {
-      const tier = plan.name.toLowerCase().includes('entrepreneur') 
-        ? 'entrepreneur' 
-        : plan.name.toLowerCase().includes('professional') 
-        ? 'professional' 
+    if (isCommunityPlan) {
+      const tier = (plan.name || '').toLowerCase().includes('entrepreneur')
+        ? 'entrepreneur'
+        : (plan.name || '').toLowerCase().includes('professional')
+        ? 'professional'
         : 'enthusiast';
-      
+
       user.communitySubscription = {
         tier,
         expiryDate,
         unlockedMembers: user.communitySubscription?.unlockedMembers || []
+      };
+
+      // Grant complementary minimum Interplanetary plan with the same duration (keep existing higher/longer web plan if active)
+      const now = new Date();
+      const hasLongerWebPlan = (user.activePlans || []).some(
+        ap => ap.expiryDate && new Date(ap.expiryDate) >= expiryDate
+      );
+      if (!hasLongerWebPlan) {
+        let minWebPlan = await Plan.findOne({
+          type: { $nin: ['community', 'adsPlan'] },
+          billingCycle: plan.billingCycle
+        }).sort({ amount: 1 });
+        if (!minWebPlan) {
+          minWebPlan = await Plan.findOne({ type: { $nin: ['community', 'adsPlan'] } }).sort({ amount: 1 });
+        }
+        if (minWebPlan) {
+          user.activePlans = [{
+            planName: minWebPlan.name,
+            planId: minWebPlan._id,
+            expiryDate
+          }];
+        }
+      }
+    } else {
+      // Interplanetary plan purchased -> keep exact activePlans structure for TV & mobile compatibility
+      user.activePlans = [{
+        planName: plan.name,
+        planId: plan._id,
+        expiryDate
+      }];
+
+      // Grant complementary minimum Community plan ('enthusiast') with the same duration
+      const existingComm = user.communitySubscription || {};
+      const existingCommActive = existingComm.tier && existingComm.tier !== 'free' &&
+        (!existingComm.expiryDate || new Date(existingComm.expiryDate) > new Date());
+      const finalTier = existingCommActive && (tierOrder[existingComm.tier] || 0) > 1
+        ? existingComm.tier
+        : 'enthusiast';
+      const finalExpiry = existingCommActive && existingComm.expiryDate && new Date(existingComm.expiryDate) > expiryDate
+        ? existingComm.expiryDate
+        : expiryDate;
+
+      user.communitySubscription = {
+        tier: finalTier,
+        expiryDate: finalExpiry,
+        unlockedMembers: existingComm.unlockedMembers || []
       };
     }
 

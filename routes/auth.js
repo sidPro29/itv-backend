@@ -66,17 +66,24 @@ router.get('/smtp-status', async (req, res) => {
 router.post('/signup', async (req, res) => {
   const { username, email, password, mobile } = req.body;
 
+  if (!email || !password) {
+    return res.status(400).json({ msg: 'Email and password are required' });
+  }
+
   try {
-    let user = await User.findOne({ email });
+    const normalizedEmail = email.trim().toLowerCase();
+    let user = await User.findOne({ email: normalizedEmail });
     if (user) {
       return res.status(400).json({ msg: 'User already exists' });
     }
 
+    const derivedUsername = (username && username.trim()) || normalizedEmail.split('@')[0];
+
     user = new User({
-      username,
-      email,
+      username: derivedUsername,
+      email: normalizedEmail,
       password,
-      mobile
+      mobile: mobile ? String(mobile).trim() : ''
     });
 
     // Hash password
@@ -98,10 +105,22 @@ router.post('/signup', async (req, res) => {
     jwt.sign(
       payload,
       process.env.JWT_SECRET,
-      { expiresIn: '1h' },
+      { expiresIn: '7d' },
       (err, token) => {
         if (err) throw err;
-        res.json({ token, requirePasswordChange: user.mustChangePassword === true, user: { id: user.id, username: user.username, email: user.email, role: user.role, activePlans: user.activePlans } });
+        res.json({
+          token,
+          requirePasswordChange: user.mustChangePassword === true,
+          user: {
+            id: user.id,
+            username: user.username,
+            email: user.email,
+            mobile: user.mobile,
+            role: user.role,
+            activePlans: user.activePlans,
+            communitySubscription: user.communitySubscription
+          }
+        });
       }
     );
   } catch (err) {

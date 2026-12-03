@@ -15,15 +15,19 @@ const hasActiveWebSubscription = (user) => {
   return user.activePlans.some(plan => !plan.expiryDate || new Date(plan.expiryDate) > now);
 };
 
+// Utility helper to check if user has an active Community subscription
+const hasActiveCommunitySubscription = (user) => {
+  if (!user) return false;
+  if (user.role === 'admin' || user.role === 'superAdmin') return true;
+  const sub = user.communitySubscription;
+  if (!sub || !sub.tier || sub.tier === 'free') return false;
+  return !sub.expiryDate || new Date(sub.expiryDate) > new Date();
+};
+
 // Utility helper to check if user has ANY active plan (Web plan or Community plan)
 const hasAnyActivePlan = (user) => {
   if (!user) return false;
-  if (user.role === 'admin' || user.role === 'superAdmin') return true;
-  if (user.communitySubscription && user.communitySubscription.tier && user.communitySubscription.tier !== 'free') {
-    if (!user.communitySubscription.expiryDate || new Date(user.communitySubscription.expiryDate) > new Date()) {
-      return true;
-    }
-  }
+  if (hasActiveCommunitySubscription(user)) return true;
   return hasActiveWebSubscription(user);
 };
 
@@ -35,7 +39,7 @@ router.get('/me', auth, async (req, res) => {
     const user = await User.findById(req.user.id).select('-password');
     if (!user) return res.status(404).json({ msg: 'User not found' });
 
-    const isSubscribed = hasActiveWebSubscription(user);
+    const isSubscribed = hasActiveCommunitySubscription(user);
     res.json({
       user,
       isSubscribed,
@@ -58,8 +62,8 @@ router.post('/profile', auth, async (req, res) => {
     const user = await User.findById(req.user.id);
     if (!user) return res.status(404).json({ msg: 'User not found' });
 
-    if (!hasActiveWebSubscription(user)) {
-      return res.status(403).json({ msg: 'Active Interplanetary subscription required' });
+    if (!hasActiveCommunitySubscription(user)) {
+      return res.status(403).json({ msg: 'Active Community subscription required' });
     }
 
     const {
@@ -151,8 +155,8 @@ router.get('/members', auth, async (req, res) => {
     const currentUser = await User.findById(req.user.id);
     if (!currentUser) return res.status(404).json({ msg: 'User not found' });
 
-    if (!hasActiveWebSubscription(currentUser)) {
-      return res.status(403).json({ msg: 'Active Interplanetary subscription required to access community' });
+    if (!hasActiveCommunitySubscription(currentUser)) {
+      return res.status(403).json({ msg: 'Active Community subscription required to access community' });
     }
 
     const isCurrentVerified = currentUser.verificationStatus === 'verified';
@@ -763,13 +767,11 @@ router.post('/messages', auth, async (req, res) => {
       return res.status(403).json({ msg: 'Only verified members can send messages or make calls.' });
     }
 
-    const hasWebPlan = hasActiveWebSubscription(currentUser);
-    const tier = currentUser.communitySubscription?.tier || 'free';
     const isAdmin = currentUser.role === 'admin' || currentUser.role === 'superAdmin';
 
-    if (!isAdmin && (!hasWebPlan || tier === 'free')) {
+    if (!isAdmin && !hasActiveCommunitySubscription(currentUser)) {
       return res.status(403).json({ 
-        msg: 'Private messaging and calls require an active ITV plan and a Community subscription tier. Please upgrade to connect.',
+        msg: 'Private messaging and calls require an active Community subscription tier. Please upgrade to connect.',
         requiresPlanUpgrade: true 
       });
     }
@@ -851,25 +853,27 @@ router.post('/subscribe', auth, async (req, res) => {
     const userBadge = user.verificationBadge || 'none';
     const userBadgeLevel = badgeHierarchy[userBadge] || 0;
     const requiredLevel = tierRequiredLevel[tier] || 1;
-    // Verification Badge check: User can only purchase plans up to their verification badge level
-    if (user.verificationStatus !== 'verified' || userBadgeLevel === 0) {
-      return res.status(403).json({
-        msg: 'You must first submit your credentials and obtain an officially verified badge before subscribing to a community plan.',
-        requiresVerification: true
-      });
-    }
+    // Entry-level 'enthusiast' is open to all logged-in users; higher tiers require verified badge level
+    if (requiredLevel > 1) {
+      if (user.verificationStatus !== 'verified' || userBadgeLevel === 0) {
+        return res.status(403).json({
+          msg: 'You must first submit your credentials and obtain an officially verified badge before subscribing to this plan.',
+          requiresVerification: true
+        });
+      }
 
-    if (userBadgeLevel < requiredLevel) {
-      const tierDisplayNames = {
-        enthusiast: 'Space Enthusiast',
-        professional: 'Space Professional',
-        entrepreneur: 'Space Entrepreneur'
-      };
-      return res.status(403).json({
-        msg: `Your current verified badge is ${userBadge.toUpperCase()}. To subscribe to ${tierDisplayNames[tier] || tier}, you must be verified as at least ${tierDisplayNames[tier] || tier}.`,
-        userBadge,
-        requiredTier: tier
-      });
+      if (userBadgeLevel < requiredLevel) {
+        const tierDisplayNames = {
+          enthusiast: 'Space Enthusiast',
+          professional: 'Space Professional',
+          entrepreneur: 'Space Entrepreneur'
+        };
+        return res.status(403).json({
+          msg: `Your current verified badge is ${userBadge.toUpperCase()}. To subscribe to ${tierDisplayNames[tier] || tier}, you must be verified as at least ${tierDisplayNames[tier] || tier}.`,
+          userBadge,
+          requiredTier: tier
+        });
+      }
     }
 
     const expiryDate = new Date();
@@ -880,6 +884,22 @@ router.post('/subscribe', auth, async (req, res) => {
       expiryDate,
       unlockedMembers: user.communitySubscription?.unlockedMembers || []
     };
+
+    // Grant complementary minimum Interplanetary plan with the same duration (preserving TV/mobile activePlans format)
+    const Plan = require('../models/Plan');
+    const hasLongerWebPlan = (user.activePlans || []).some(
+      ap => ap.expiryDate && new Date(ap.expiryDate) >= expiryDate
+    );
+    if (!hasLongerWebPlan) {
+      const minWebPlan = await Plan.findOne({ type: { $nin: ['community', 'adsPlan'] } }).sort({ amount: 1 });
+      if (minWebPlan) {
+        user.activePlans = [{
+          planName: minWebPlan.name,
+          planId: minWebPlan._id,
+          expiryDate
+        }];
+      }
+    }
 
     await user.save();
 
