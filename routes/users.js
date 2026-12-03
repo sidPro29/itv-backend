@@ -69,7 +69,7 @@ router.put('/reorder', [auth, admin], async (req, res) => {
 // Update user (Self-update or Admin only)
 router.put('/:id', auth, async (req, res) => {
   try {
-    const { username, email, mobile, activePlans, role } = req.body;
+    const { username, email, mobile, activePlans, communitySubscription, role } = req.body;
     
     // Authorization check: User can only update their own profile, unless they are admin
     const isSelf = req.user.id === req.params.id;
@@ -91,11 +91,21 @@ router.put('/:id', auth, async (req, res) => {
     if (email) user.email = email;
     if (mobile !== undefined) user.mobile = mobile;
 
-    // Only admins can update role or activePlans
+    // Only admins can update role, activePlans, or communitySubscription
     if (isAdmin) {
       if (activePlans && Array.isArray(activePlans)) {
         user.activePlans = activePlans;
         user.markModified('activePlans');
+      }
+      if (communitySubscription && typeof communitySubscription === 'object') {
+        user.communitySubscription = {
+          tier: communitySubscription.tier || 'free',
+          expiryDate: communitySubscription.expiryDate || null,
+          unlockedMembers: Array.isArray(communitySubscription.unlockedMembers)
+            ? communitySubscription.unlockedMembers
+            : (user.communitySubscription?.unlockedMembers || [])
+        };
+        user.markModified('communitySubscription');
       }
       if (role) {
         // Only superAdmins can promote someone to superAdmin
