@@ -164,29 +164,34 @@ router.get('/members', auth, async (req, res) => {
 
     const myBlocked = currentUser.blockedUsers || [];
 
-    // Query ONLY verified profiles, excluding blocked users
+    // Query verified profiles AND include current user's own profile, excluding blocked users
     let query = { 
-      _id: { $ne: currentUser._id, $nin: myBlocked },
+      _id: { $nin: myBlocked },
       blockedUsers: { $ne: currentUser._id },
-      verificationStatus: 'verified' 
+      $or: [
+        { verificationStatus: 'verified' },
+        { _id: currentUser._id }
+      ]
     };
 
     const members = await User.find(query).select('-password -stripeCustomerId -twoFactorCode -resetPasswordOTP');
 
     const filteredMembers = members.map(member => {
       const mProfile = member.communityProfile || {};
+      const isSelf = member._id.toString() === currentUser._id.toString();
 
       const basicInfo = {
         _id: member._id,
+        isSelf,
         username: member.username || mProfile.fullName || 'Space Member',
         fullName: mProfile.fullName || member.username || 'Space Member',
         avatarUrl: mProfile.avatarUrl || '',
         category: mProfile.category || 'enthusiast',
         verificationBadge: member.verificationBadge || 'none',
-        verificationStatus: member.verificationStatus || 'verified'
+        verificationStatus: member.verificationStatus || 'unsubmitted'
       };
 
-      if (!isCurrentVerified) {
+      if (!isCurrentVerified && !isSelf) {
         return {
           ...basicInfo,
           isLocked: true,
