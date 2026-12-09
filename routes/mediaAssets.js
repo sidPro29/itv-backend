@@ -215,10 +215,28 @@ router.get('/', async (req, res) => {
     if (req.query.type) {
       query.type = req.query.type;
     }
+    if (req.query.includeUnpublished !== 'true') {
+      query.isPublished = { $ne: false };
+    }
     const assets = await MediaAsset.find(query).sort({ order: 1, createdAt: -1 });
     res.json(assets.map(asset => formatAsset(asset, req)));
   } catch (err) {
     console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// Toggle media asset published status (Admin only)
+router.put('/:id/toggle-publish', [auth, admin], async (req, res) => {
+  try {
+    const asset = await MediaAsset.findById(req.params.id);
+    if (!asset) return res.status(404).json({ msg: 'Media Asset not found' });
+    asset.isPublished = asset.isPublished === false ? true : false;
+    await asset.save();
+    await logActivity(req, 'UPDATE', 'MediaAsset', `${asset.isPublished ? 'Published' : 'Unpublished'} media asset: "${asset.title}"`);
+    res.json({ _id: asset._id, isPublished: asset.isPublished });
+  } catch (err) {
+    console.error('Error toggling media publish status:', err);
     res.status(500).json({ msg: 'Server error' });
   }
 });

@@ -33,6 +33,7 @@ const MediaAssetSchema = new mongoose.Schema({
     planName: String
   }],
   publishedDate: { type: Date, default: Date.now },
+  isPublished: { type: Boolean, default: true },
   order: { type: Number, default: 0 },
   createdAt: { type: Date, default: Date.now }
 }, {

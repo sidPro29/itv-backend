@@ -5,6 +5,9 @@ const CommunityMessage = require('../models/CommunityMessage');
 const ScheduledCall = require('../models/ScheduledCall');
 const Friendship = require('../models/Friendship');
 const auth = require('../middleware/auth');
+const superAdmin = require('../middleware/superAdmin');
+const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 
 // Utility helper to check if user has an active ITV Web subscription
 const hasActiveWebSubscription = (user) => {
@@ -147,6 +150,177 @@ router.post('/profile', auth, async (req, res) => {
   }
 });
 
+// @route   GET /api/community/advisors
+// @desc    Public Advisory Board list (only published advisor profiles)
+// @access  Public
+router.get('/advisors', async (req, res) => {
+  try {
+    const advisors = await User.find({
+      isAdvisor: true,
+      isPublished: { $ne: false }
+    })
+      .select('username email communityProfile verificationBadge verificationStatus isAdvisor order createdAt')
+      .sort({ order: 1, createdAt: -1 });
+
+    const formatted = advisors.map(u => {
+      const p = u.communityProfile || {};
+      return {
+        _id: u._id,
+        fullName: p.fullName || u.username || 'Space Advisor',
+        avatarUrl: p.avatarUrl || '',
+        coverUrl: p.coverUrl || '',
+        bio: p.bio || '',
+        category: p.category || 'entrepreneur',
+        location: p.location || '',
+        linkedinUrl: p.linkedinUrl || '',
+        additionalLinks: p.additionalLinks || [],
+        workExperience: p.workExperience || [],
+        education: p.education || [],
+        skills: p.skills || [],
+        certificates: p.certificates || [],
+        businessDetails: p.businessDetails || {},
+        verificationBadge: u.verificationBadge || 'entrepreneur',
+        isAdvisor: true
+      };
+    });
+
+    res.json(formatted);
+  } catch (err) {
+    console.error('Error fetching advisors:', err);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// @route   GET /api/community/advisors/:id
+// @desc    Public single Advisor profile
+// @access  Public
+router.get('/advisors/:id', async (req, res) => {
+  try {
+    const u = await User.findOne({
+      _id: req.params.id,
+      isAdvisor: true,
+      isPublished: { $ne: false }
+    }).select('username communityProfile verificationBadge verificationStatus isAdvisor');
+
+    if (!u) return res.status(404).json({ msg: 'Advisor not found' });
+    const p = u.communityProfile || {};
+    res.json({
+      _id: u._id,
+      fullName: p.fullName || u.username || 'Space Advisor',
+      avatarUrl: p.avatarUrl || '',
+      coverUrl: p.coverUrl || '',
+      bio: p.bio || '',
+      category: p.category || 'entrepreneur',
+      location: p.location || '',
+      linkedinUrl: p.linkedinUrl || '',
+      additionalLinks: p.additionalLinks || [],
+      workExperience: p.workExperience || [],
+      education: p.education || [],
+      skills: p.skills || [],
+      certificates: p.certificates || [],
+      businessDetails: p.businessDetails || {},
+      verificationBadge: u.verificationBadge || 'entrepreneur',
+      isAdvisor: true
+    });
+  } catch (err) {
+    console.error('Error fetching advisor detail:', err);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// @route   POST /api/community/admin/create-profile
+// @desc    SuperAdmin creates a published Advisor / VIP profile directly on Community
+// @access  Private (SuperAdmin only)
+router.post('/admin/create-profile', [auth, superAdmin], async (req, res) => {
+  try {
+    const {
+      fullName,
+      email,
+      mobile,
+      bio,
+      category,
+      location,
+      avatarUrl,
+      coverUrl,
+      linkedinUrl,
+      additionalLinks,
+      workExperience,
+      education,
+      skills,
+      certificates,
+      businessDetails,
+      isAdvisor
+    } = req.body;
+
+    if (!fullName || !fullName.trim()) {
+      return res.status(400).json({ msg: 'Full name is required' });
+    }
+
+    const cleanName = fullName.trim();
+    const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'advisor';
+    const finalEmail = (email && email.trim())
+      ? email.trim().toLowerCase()
+      : `${slug}_${Date.now()}@advisors.interplanetary.tv`;
+
+    const existing = await User.findOne({ email: finalEmail });
+    if (existing) {
+      return res.status(400).json({ msg: 'An account with this email already exists' });
+    }
+
+    const randomPass = crypto.randomBytes(12).toString('hex');
+    const salt = await bcrypt.genSalt(10);
+    const hashedPassword = await bcrypt.hash(randomPass, salt);
+
+    const badgeCategory = ['enthusiast', 'professional', 'entrepreneur'].includes(category)
+      ? category
+      : 'entrepreneur';
+
+    const newUser = new User({
+      username: `${slug}_${Math.floor(1000 + Math.random() * 9000)}`,
+      email: finalEmail,
+      mobile: mobile || '',
+      password: hashedPassword,
+      role: 'user',
+      isPublished: true,
+      isAdvisor: isAdvisor !== false,
+      verificationStatus: 'verified',
+      verificationBadge: badgeCategory,
+      communityProfile: {
+        fullName: cleanName,
+        bio: bio || '',
+        category: badgeCategory,
+        location: location || '',
+        avatarUrl: avatarUrl || '',
+        coverUrl: coverUrl || '',
+        linkedinUrl: linkedinUrl || '',
+        additionalLinks: Array.isArray(additionalLinks) ? additionalLinks : [],
+        workExperience: Array.isArray(workExperience) ? workExperience : [],
+        education: Array.isArray(education) ? education : [],
+        skills: Array.isArray(skills) ? skills : [],
+        certificates: Array.isArray(certificates) ? certificates : [],
+        businessDetails: businessDetails || {}
+      }
+    });
+
+    await newUser.save();
+
+    res.status(201).json({
+      msg: 'Advisor profile created and published successfully!',
+      profile: {
+        _id: newUser._id,
+        fullName: newUser.communityProfile.fullName,
+        email: newUser.email,
+        isAdvisor: newUser.isAdvisor,
+        isPublished: newUser.isPublished,
+        verificationBadge: newUser.verificationBadge
+      }
+    });
+  } catch (err) {
+    console.error('Error creating advisor profile:', err);
+    res.status(500).json({ msg: 'Server error: ' + err.message });
+  }
+});
+
 // @route   GET /api/community/members
 // @desc    Get members directory (ONLY verified profiles, excluding blocked users)
 // @access  Private
@@ -164,10 +338,11 @@ router.get('/members', auth, async (req, res) => {
 
     const myBlocked = currentUser.blockedUsers || [];
 
-    // Query verified profiles AND include current user's own profile, excluding blocked users
+    // Query published verified profiles AND include current user's own profile, excluding blocked users
     let query = { 
       _id: { $nin: myBlocked },
       blockedUsers: { $ne: currentUser._id },
+      isPublished: { $ne: false },
       $or: [
         { verificationStatus: 'verified' },
         { _id: currentUser._id }
@@ -183,6 +358,7 @@ router.get('/members', auth, async (req, res) => {
       const basicInfo = {
         _id: member._id,
         isSelf,
+        isAdvisor: Boolean(member.isAdvisor),
         username: member.username || mProfile.fullName || 'Space Member',
         fullName: mProfile.fullName || member.username || 'Space Member',
         avatarUrl: mProfile.avatarUrl || '',

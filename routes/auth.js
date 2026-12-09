@@ -144,6 +144,9 @@ router.post('/login', async (req, res) => {
     if (!user) {
       return res.status(400).json({ msg: 'Invalid Credentials' });
     }
+    if (user.isPublished === false) {
+      return res.status(403).json({ msg: 'Your account has been disabled by an administrator. Please contact support.' });
+    }
     if (isCms && user.role !== 'admin' && user.role !== 'superAdmin') {
       return res.status(403).json({ msg: 'Access denied. You do not have permission to access the CMS.' });
     }
@@ -253,6 +256,9 @@ router.post('/verify-2fa', async (req, res) => {
     let user = await User.findOne({ email });
     if (!user) {
       return res.status(400).json({ msg: 'Invalid request' });
+    }
+    if (user.isPublished === false) {
+      return res.status(403).json({ msg: 'Your account has been disabled by an administrator. Please contact support.' });
     }
 
     if (isCms && user.role !== 'admin' && user.role !== 'superAdmin') {
@@ -396,6 +402,9 @@ router.post('/reset-password', async (req, res) => {
     const user = await User.findOne({ email: email.toLowerCase() });
     if (!user) {
       return res.status(400).json({ msg: 'Invalid request' });
+    }
+    if (user.isPublished === false) {
+      return res.status(403).json({ msg: 'Your account has been disabled by an administrator. Please contact support.' });
     }
 
     if (!user.resetPasswordOTP || user.resetPasswordOTP !== code) {

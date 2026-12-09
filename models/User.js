@@ -8,6 +8,8 @@ const UserSchema = new mongoose.Schema({
   mobile: { type: String },
   password: { type: String },
   role: { type: String, enum: ['user', 'admin', 'superAdmin'], default: 'user' },
+  isPublished: { type: Boolean, default: true },
+  isAdvisor: { type: Boolean, default: false },
   activePlans: [{
     planName: String,
     planId: { type: mongoose.Schema.Types.ObjectId, ref: 'Plan' },

@@ -69,7 +69,7 @@ router.put('/reorder', [auth, admin], async (req, res) => {
 // Update user (Self-update or Admin only)
 router.put('/:id', auth, async (req, res) => {
   try {
-    const { username, email, mobile, activePlans, communitySubscription, role } = req.body;
+    const { username, email, mobile, activePlans, communitySubscription, role, isPublished, isAdvisor } = req.body;
     
     // Authorization check: User can only update their own profile, unless they are admin
     const isSelf = req.user.id === req.params.id;
@@ -114,6 +114,12 @@ router.put('/:id', auth, async (req, res) => {
         }
         user.role = role;
       }
+      if (isPublished !== undefined) {
+        user.isPublished = Boolean(isPublished);
+      }
+      if (isAdvisor !== undefined) {
+        user.isAdvisor = Boolean(isAdvisor);
+      }
     }
 
     await user.save();
@@ -124,6 +130,24 @@ router.put('/:id', auth, async (req, res) => {
   } catch (err) {
     console.error('Error updating user:', err);
     res.status(500).json({ msg: 'Server error: ' + err.message });
+  }
+});
+
+// Toggle user published/enabled status (Admin / SuperAdmin only)
+router.put('/:id/toggle-publish', [auth, admin], async (req, res) => {
+  try {
+    const user = await User.findById(req.params.id);
+    if (!user) return res.status(404).json({ msg: 'User not found' });
+    if (user._id.toString() === req.user.id) {
+      return res.status(400).json({ msg: 'You cannot disable your own account' });
+    }
+    user.isPublished = user.isPublished === false ? true : false;
+    await user.save();
+    await logActivity(req, 'UPDATE', 'User', `${user.isPublished ? 'Enabled' : 'Disabled'} user: "${user.username || user.email}"`);
+    res.json({ _id: user._id, isPublished: user.isPublished });
+  } catch (err) {
+    console.error('Error toggling user publish status:', err);
+    res.status(500).json({ msg: 'Server error' });
   }
 });
 

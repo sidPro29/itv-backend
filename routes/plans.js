@@ -11,10 +11,28 @@ const { logActivity } = require('../utils/logger');
 // Get all active plans
 router.get('/', async (req, res) => {
   try {
-    const plans = await Plan.find({ isActive: { $ne: false } }).sort({ order: 1, amount: 1 });
+    const filter = req.query.includeUnpublished === 'true'
+      ? { isActive: { $ne: false } }
+      : { isActive: { $ne: false }, isPublished: { $ne: false } };
+    const plans = await Plan.find(filter).sort({ order: 1, amount: 1 });
     res.json(plans);
   } catch (err) {
     console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// Toggle plan published status (Admin only)
+router.put('/:id/toggle-publish', [auth, admin], async (req, res) => {
+  try {
+    const plan = await Plan.findById(req.params.id);
+    if (!plan) return res.status(404).json({ msg: 'Plan not found' });
+    plan.isPublished = plan.isPublished === false ? true : false;
+    await plan.save();
+    await logActivity(req, 'UPDATE', 'Plan', `${plan.isPublished ? 'Published' : 'Unpublished'} plan: "${plan.name}"`);
+    res.json({ _id: plan._id, isPublished: plan.isPublished });
+  } catch (err) {
+    console.error('Error toggling plan publish status:', err);
     res.status(500).json({ msg: 'Server error' });
   }
 });

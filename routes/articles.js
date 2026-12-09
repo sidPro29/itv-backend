@@ -9,10 +9,26 @@ const { logActivity } = require('../utils/logger');
 // Get all articles
 router.get('/', async (req, res) => {
   try {
-    const articles = await Article.find().sort({ order: 1, createdAt: -1 });
+    const filter = req.query.includeUnpublished === 'true' ? {} : { isPublished: { $ne: false } };
+    const articles = await Article.find(filter).sort({ order: 1, createdAt: -1 });
     res.json(articles);
   } catch (err) {
     console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// Toggle article published status (Admin only)
+router.put('/:id/toggle-publish', [auth, admin], async (req, res) => {
+  try {
+    const article = await Article.findById(req.params.id);
+    if (!article) return res.status(404).json({ msg: 'Article not found' });
+    article.isPublished = article.isPublished === false ? true : false;
+    await article.save();
+    await logActivity(req, 'UPDATE', 'Article', `${article.isPublished ? 'Published' : 'Unpublished'} article: "${article.title}"`);
+    res.json({ _id: article._id, isPublished: article.isPublished });
+  } catch (err) {
+    console.error('Error toggling article publish status:', err);
     res.status(500).json({ msg: 'Server error' });
   }
 });
