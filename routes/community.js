@@ -275,6 +275,15 @@ router.post('/admin/create-profile', [auth, superAdmin], async (req, res) => {
       ? category
       : 'entrepreneur';
 
+    const vipExpiry = new Date();
+    vipExpiry.setFullYear(vipExpiry.getFullYear() + 10);
+
+    const Plan = require('../models/Plan');
+    let minWebPlan = await Plan.findOne({ type: { $nin: ['community', 'adsPlan'] } }).sort({ amount: 1 });
+    const vipActivePlans = minWebPlan
+      ? [{ planName: minWebPlan.name, planId: minWebPlan._id, expiryDate: vipExpiry }]
+      : [];
+
     const newUser = new User({
       username: `${slug}_${Math.floor(1000 + Math.random() * 9000)}`,
       email: finalEmail,
@@ -285,6 +294,12 @@ router.post('/admin/create-profile', [auth, superAdmin], async (req, res) => {
       isAdvisor: isAdvisor !== false,
       verificationStatus: 'verified',
       verificationBadge: badgeCategory,
+      activePlans: vipActivePlans,
+      communitySubscription: {
+        tier: badgeCategory,
+        expiryDate: vipExpiry,
+        unlockedMembers: []
+      },
       communityProfile: {
         fullName: cleanName,
         bio: bio || '',
@@ -305,14 +320,15 @@ router.post('/admin/create-profile', [auth, superAdmin], async (req, res) => {
     await newUser.save();
 
     res.status(201).json({
-      msg: 'Advisor profile created and published successfully!',
+      msg: 'Profile created, verified, and granted complementary plan access!',
       profile: {
         _id: newUser._id,
         fullName: newUser.communityProfile.fullName,
         email: newUser.email,
         isAdvisor: newUser.isAdvisor,
         isPublished: newUser.isPublished,
-        verificationBadge: newUser.verificationBadge
+        verificationBadge: newUser.verificationBadge,
+        communitySubscription: newUser.communitySubscription
       }
     });
   } catch (err) {
