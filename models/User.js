@@ -2,7 +2,7 @@ const mongoose = require('mongoose');
 
 const UserSchema = new mongoose.Schema({
   username: { type: String, unique: true, trim: true, sparse: true },
-  email: { type: String, required: true, unique: true, trim: true, lowercase: true },
+  email: { type: String, unique: true, sparse: true, trim: true, lowercase: true },
   firebaseUid: { type: String, unique: true, sparse: true },
   stripeCustomerId: { type: String, unique: true, sparse: true },
   mobile: { type: String },

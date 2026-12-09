@@ -258,13 +258,13 @@ router.post('/admin/create-profile', [auth, superAdmin], async (req, res) => {
 
     const cleanName = fullName.trim();
     const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'advisor';
-    const finalEmail = (email && email.trim())
-      ? email.trim().toLowerCase()
-      : `${slug}_${Date.now()}@advisors.interplanetary.tv`;
+    const trimmedEmail = email && email.trim() ? email.trim().toLowerCase() : null;
 
-    const existing = await User.findOne({ email: finalEmail });
-    if (existing) {
-      return res.status(400).json({ msg: 'An account with this email already exists' });
+    if (trimmedEmail) {
+      const existing = await User.findOne({ email: trimmedEmail });
+      if (existing) {
+        return res.status(400).json({ msg: 'An account with this email already exists' });
+      }
     }
 
     const randomPass = crypto.randomBytes(12).toString('hex');
@@ -286,7 +286,7 @@ router.post('/admin/create-profile', [auth, superAdmin], async (req, res) => {
 
     const newUser = new User({
       username: `${slug}_${Math.floor(1000 + Math.random() * 9000)}`,
-      email: finalEmail,
+      ...(trimmedEmail ? { email: trimmedEmail } : {}),
       mobile: mobile || '',
       password: hashedPassword,
       role: 'user',
@@ -324,7 +324,7 @@ router.post('/admin/create-profile', [auth, superAdmin], async (req, res) => {
       profile: {
         _id: newUser._id,
         fullName: newUser.communityProfile.fullName,
-        email: newUser.email,
+        email: newUser.email || '',
         isAdvisor: newUser.isAdvisor,
         isPublished: newUser.isPublished,
         verificationBadge: newUser.verificationBadge,
@@ -333,6 +333,98 @@ router.post('/admin/create-profile', [auth, superAdmin], async (req, res) => {
     });
   } catch (err) {
     console.error('Error creating advisor profile:', err);
+    res.status(500).json({ msg: 'Server error: ' + err.message });
+  }
+});
+
+// @route   PUT /api/community/admin/update-profile/:id
+// @desc    SuperAdmin updates any Advisor / VIP profile
+// @access  Private (SuperAdmin only)
+router.put('/admin/update-profile/:id', [auth, superAdmin], async (req, res) => {
+  try {
+    const user = await User.findById(req.params.id);
+    if (!user) return res.status(404).json({ msg: 'Profile not found' });
+
+    const {
+      fullName,
+      email,
+      mobile,
+      bio,
+      category,
+      location,
+      avatarUrl,
+      coverUrl,
+      linkedinUrl,
+      additionalLinks,
+      workExperience,
+      education,
+      skills,
+      certificates,
+      businessDetails,
+      isAdvisor
+    } = req.body;
+
+    if (email !== undefined) {
+      const trimmedEmail = email && email.trim() ? email.trim().toLowerCase() : null;
+      if (trimmedEmail) {
+        const dup = await User.findOne({ email: trimmedEmail, _id: { $ne: user._id } });
+        if (dup) return res.status(400).json({ msg: 'Another account already uses this email' });
+        user.email = trimmedEmail;
+      } else {
+        user.email = undefined;
+      }
+    }
+
+    if (mobile !== undefined) user.mobile = mobile;
+    if (isAdvisor !== undefined) user.isAdvisor = Boolean(isAdvisor);
+
+    const badgeCategory = ['enthusiast', 'professional', 'entrepreneur'].includes(category)
+      ? category
+      : (user.communityProfile?.category || 'entrepreneur');
+
+    if (category !== undefined) {
+      user.verificationBadge = badgeCategory;
+      user.verificationStatus = 'verified';
+      if (user.communitySubscription) {
+        user.communitySubscription.tier = badgeCategory;
+      }
+    }
+
+    const existingProfile = user.communityProfile && typeof user.communityProfile.toObject === 'function'
+      ? user.communityProfile.toObject()
+      : { ...(user.communityProfile || {}) };
+
+    user.communityProfile = {
+      ...existingProfile,
+      ...(fullName !== undefined ? { fullName: fullName.trim() } : {}),
+      ...(bio !== undefined ? { bio } : {}),
+      ...(category !== undefined ? { category: badgeCategory } : {}),
+      ...(location !== undefined ? { location } : {}),
+      ...(avatarUrl !== undefined ? { avatarUrl } : {}),
+      ...(coverUrl !== undefined ? { coverUrl } : {}),
+      ...(linkedinUrl !== undefined ? { linkedinUrl } : {}),
+      ...(additionalLinks !== undefined ? { additionalLinks: Array.isArray(additionalLinks) ? additionalLinks : [] } : {}),
+      ...(workExperience !== undefined ? { workExperience: Array.isArray(workExperience) ? workExperience : [] } : {}),
+      ...(education !== undefined ? { education: Array.isArray(education) ? education : [] } : {}),
+      ...(skills !== undefined ? { skills: Array.isArray(skills) ? skills : [] } : {}),
+      ...(certificates !== undefined ? { certificates: Array.isArray(certificates) ? certificates : [] } : {}),
+      ...(businessDetails !== undefined ? { businessDetails } : {})
+    };
+
+    await user.save();
+
+    res.json({
+      msg: 'Profile updated successfully!',
+      profile: {
+        _id: user._id,
+        fullName: user.communityProfile.fullName,
+        email: user.email || '',
+        isAdvisor: user.isAdvisor,
+        verificationBadge: user.verificationBadge
+      }
+    });
+  } catch (err) {
+    console.error('Error updating advisor profile:', err);
     res.status(500).json({ msg: 'Server error: ' + err.message });
   }
 });
@@ -465,6 +557,7 @@ router.get('/members/:id', auth, async (req, res) => {
 
     const basicInfo = {
       _id: targetMember._id,
+      isAdvisor: Boolean(targetMember.isAdvisor),
       username: targetMember.username || mProfile.fullName || 'Space Member',
       fullName: mProfile.fullName || targetMember.username || 'Space Member',
       avatarUrl: canViewField('avatarUrl') ? (mProfile.avatarUrl || '') : '',
@@ -483,9 +576,12 @@ router.get('/members/:id', auth, async (req, res) => {
       });
     }
 
+    const rawEmail = targetMember.email || '';
+    const cleanEmail = rawEmail.endsWith('@advisors.interplanetary.tv') ? '' : rawEmail;
+
     res.json({
       ...basicInfo,
-      email: canViewField('email') ? (targetMember.email || '') : '',
+      email: canViewField('email') ? cleanEmail : '',
       mobile: canViewField('mobile') ? (targetMember.mobile || '') : '',
       bio: canViewField('bio') ? (mProfile.bio || '') : '',
       location: canViewField('location') ? (mProfile.location || '') : '',
