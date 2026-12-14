@@ -10,6 +10,7 @@ const UserSchema = new mongoose.Schema({
   role: { type: String, enum: ['user', 'admin', 'superAdmin'], default: 'user' },
   isPublished: { type: Boolean, default: true },
   isAdvisor: { type: Boolean, default: false },
+  advisorPosition: { type: Number, min: 1, max: 12, default: null },
   activePlans: [{
     planName: String,
     planId: { type: mongoose.Schema.Types.ObjectId, ref: 'Plan' },

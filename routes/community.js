@@ -159,8 +159,8 @@ router.get('/advisors', async (req, res) => {
       isAdvisor: true,
       isPublished: { $ne: false }
     })
-      .select('username email communityProfile verificationBadge verificationStatus isAdvisor order createdAt')
-      .sort({ order: 1, createdAt: -1 });
+      .select('username email communityProfile verificationBadge verificationStatus isAdvisor advisorPosition order createdAt')
+      .sort({ advisorPosition: 1, order: 1, createdAt: -1 });
 
     const formatted = advisors.map(u => {
       const p = u.communityProfile || {};
@@ -180,7 +180,8 @@ router.get('/advisors', async (req, res) => {
         certificates: p.certificates || [],
         businessDetails: p.businessDetails || {},
         verificationBadge: u.verificationBadge || 'entrepreneur',
-        isAdvisor: true
+        isAdvisor: true,
+        advisorPosition: u.advisorPosition || null
       };
     });
 
@@ -249,7 +250,8 @@ router.post('/admin/create-profile', [auth, superAdmin], async (req, res) => {
       skills,
       certificates,
       businessDetails,
-      isAdvisor
+      isAdvisor,
+      advisorPosition
     } = req.body;
 
     if (!fullName || !fullName.trim()) {
@@ -284,6 +286,15 @@ router.post('/admin/create-profile', [auth, superAdmin], async (req, res) => {
       ? [{ planName: minWebPlan.name, planId: minWebPlan._id, expiryDate: vipExpiry }]
       : [];
 
+    const parsedPos = advisorPosition !== undefined && advisorPosition !== null && advisorPosition !== ''
+      ? Math.min(12, Math.max(1, parseInt(advisorPosition, 10)))
+      : null;
+    const validPos = Number.isNaN(parsedPos) ? null : parsedPos;
+
+    if (validPos) {
+      await User.updateMany({ advisorPosition: validPos }, { $set: { advisorPosition: null } });
+    }
+
     const newUser = new User({
       username: `${slug}_${Math.floor(1000 + Math.random() * 9000)}`,
       ...(trimmedEmail ? { email: trimmedEmail } : {}),
@@ -292,6 +303,7 @@ router.post('/admin/create-profile', [auth, superAdmin], async (req, res) => {
       role: 'user',
       isPublished: true,
       isAdvisor: isAdvisor !== false,
+      advisorPosition: isAdvisor !== false ? validPos : null,
       verificationStatus: 'verified',
       verificationBadge: badgeCategory,
       activePlans: vipActivePlans,
@@ -361,7 +373,8 @@ router.put('/admin/update-profile/:id', [auth, superAdmin], async (req, res) => 
       skills,
       certificates,
       businessDetails,
-      isAdvisor
+      isAdvisor,
+      advisorPosition
     } = req.body;
 
     if (email !== undefined) {
@@ -377,6 +390,16 @@ router.put('/admin/update-profile/:id', [auth, superAdmin], async (req, res) => 
 
     if (mobile !== undefined) user.mobile = mobile;
     if (isAdvisor !== undefined) user.isAdvisor = Boolean(isAdvisor);
+    if (advisorPosition !== undefined) {
+      const parsedPos = advisorPosition !== null && advisorPosition !== ''
+        ? Math.min(12, Math.max(1, parseInt(advisorPosition, 10)))
+        : null;
+      const validPos = Number.isNaN(parsedPos) ? null : parsedPos;
+      if (validPos) {
+        await User.updateMany({ _id: { $ne: user._id }, advisorPosition: validPos }, { $set: { advisorPosition: null } });
+      }
+      user.advisorPosition = user.isAdvisor === false ? null : validPos;
+    }
 
     const badgeCategory = ['enthusiast', 'professional', 'entrepreneur'].includes(category)
       ? category
@@ -558,6 +581,7 @@ router.get('/members/:id', auth, async (req, res) => {
     const basicInfo = {
       _id: targetMember._id,
       isAdvisor: Boolean(targetMember.isAdvisor),
+      advisorPosition: targetMember.advisorPosition || null,
       username: targetMember.username || mProfile.fullName || 'Space Member',
       fullName: mProfile.fullName || targetMember.username || 'Space Member',
       avatarUrl: canViewField('avatarUrl') ? (mProfile.avatarUrl || '') : '',
