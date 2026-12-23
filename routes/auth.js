@@ -73,56 +73,78 @@ router.post('/signup', async (req, res) => {
   try {
     const normalizedEmail = email.trim().toLowerCase();
     let user = await User.findOne({ email: normalizedEmail });
-    if (user) {
+    if (user && user.isEmailVerified !== false) {
       return res.status(400).json({ msg: 'User already exists' });
     }
 
     const derivedUsername = (username && username.trim()) || normalizedEmail.split('@')[0];
 
-    user = new User({
-      username: derivedUsername,
-      email: normalizedEmail,
-      password,
-      mobile: mobile ? String(mobile).trim() : ''
-    });
-
     // Hash password
     const salt = await bcrypt.genSalt(10);
-    user.password = await bcrypt.hash(password, salt);
+    const hashedPassword = await bcrypt.hash(password, salt);
+
+    // Generate 6-digit verification OTP
+    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+    const otpExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+
+    if (user && user.isEmailVerified === false) {
+      // Update pending unverified signup and resend OTP
+      if (username && username.trim()) user.username = derivedUsername;
+      if (mobile) user.mobile = String(mobile).trim();
+      user.password = hashedPassword;
+      user.twoFactorCode = otpCode;
+      user.twoFactorCodeExpires = otpExpires;
+    } else {
+      user = new User({
+        username: derivedUsername,
+        email: normalizedEmail,
+        password: hashedPassword,
+        mobile: mobile ? String(mobile).trim() : '',
+        isEmailVerified: false,
+        twoFactorCode: otpCode,
+        twoFactorCodeExpires: otpExpires
+      });
+    }
 
     await user.save();
 
-    // Return JWT
-    const payload = {
-      user: {
-        id: user.id,
-        role: user.role,
-        email: user.email,
-        username: user.username
-      }
-    };
-
-    jwt.sign(
-      payload,
-      process.env.JWT_SECRET,
-      { expiresIn: '7d' },
-      (err, token) => {
-        if (err) throw err;
-        res.json({
-          token,
-          requirePasswordChange: user.mustChangePassword === true,
-          user: {
-            id: user.id,
-            username: user.username,
-            email: user.email,
-            mobile: user.mobile,
-            role: user.role,
-            activePlans: user.activePlans,
-            communitySubscription: user.communitySubscription
-          }
+    const smtpReady = isSmtpConfigured();
+    try {
+      if (smtpReady) {
+        const transporter = createTransporter();
+        const fromAddress = process.env.SMTP_FROM || `"Interplanetary TV" <${process.env.SMTP_USER}>`;
+        await transporter.sendMail({
+          from: fromAddress,
+          to: user.email,
+          subject: 'Verify Your Email - Interplanetary TV',
+          html: `
+            <div style="font-family: Arial, sans-serif; max-width: 500px; margin: 0 auto; padding: 24px; border: 1px solid #1a1a2e; border-radius: 12px; background: #0b0c15; color: #ffffff;">
+              <h2 style="color: #6366f1; text-align: center; margin-top: 0;">Interplanetary TV</h2>
+              <h3 style="color: #e2e8f0; text-align: center;">Verify Your Email Address</h3>
+              <p style="color: #94a3b8; text-align: center; font-size: 14px;">Welcome! Enter the 6-digit verification code below to activate your account. It expires in 10 minutes.</p>
+              <div style="background: rgba(99, 102, 241, 0.1); border: 1px solid #6366f1; border-radius: 8px; padding: 18px; text-align: center; margin: 24px 0;">
+                <span style="font-size: 36px; font-weight: 800; letter-spacing: 8px; color: #a5b4fc;">${otpCode}</span>
+              </div>
+              <p style="color: #64748b; font-size: 12px; text-align: center; margin-bottom: 0;">If you did not create this account, please ignore this email.</p>
+            </div>
+          `
         });
+        console.log(`Signup verification OTP sent to ${user.email}`);
+      } else {
+        console.log(`[Email Simulation] Signup OTP for ${user.email}: ${otpCode}`);
       }
-    );
+    } catch (emailErr) {
+      console.error('Error sending signup verification email:', emailErr);
+      return res.status(500).json({ msg: 'Error sending verification email. Please try again later.' });
+    }
+
+    return res.json({
+      requires2FA: true,
+      requiresEmailVerification: true,
+      email: user.email,
+      msg: 'Verification code sent to your email. Please enter the 6-digit code to complete signup.' + (!smtpReady ? ' (Simulation Mode)' : ''),
+      ...(smtpReady ? {} : { simulationOtp: otpCode })
+    });
   } catch (err) {
     console.error(err.message);
     res.status(500).json({ msg: 'Server error' });
@@ -161,10 +183,9 @@ router.post('/login', async (req, res) => {
     }
 
     const smtpReady = isSmtpConfigured();
-    const disable2FA = process.env.DISABLE_2FA === 'true';
 
-    // If 2FA is skipped, explicitly disabled, or SMTP is not configured (to prevent locking users out)
-    if (skip2FA || disable2FA || (!smtpReady && process.env.REQUIRE_2FA_WITHOUT_SMTP !== 'true')) {
+    // Login has NO 2FA for verified users; only prompt OTP if signup email was never verified
+    if (user.isEmailVerified !== false) {
       const payload = {
         user: {
           id: user.id,
@@ -182,56 +203,60 @@ router.post('/login', async (req, res) => {
           res.json({ 
             token, 
             requirePasswordChange: user.mustChangePassword === true, 
-            user: { id: user.id, username: user.username, email: user.email, role: user.role, activePlans: user.activePlans } 
+            user: {
+              id: user.id,
+              username: user.username,
+              email: user.email,
+              mobile: user.mobile,
+              role: user.role,
+              activePlans: user.activePlans,
+              communitySubscription: user.communitySubscription
+            }
           });
         }
       );
     }
 
-    // Generate 6-digit OTP
+    // Pending email verification from signup: send 6-digit OTP
     const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-    
-    // Save to user
     user.twoFactorCode = otpCode;
-    user.twoFactorCodeExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+    user.twoFactorCodeExpires = new Date(Date.now() + 10 * 60 * 1000);
     await user.save();
 
-    // Send OTP via email
     try {
       if (smtpReady) {
         const transporter = createTransporter();
         const fromAddress = process.env.SMTP_FROM || `"Interplanetary TV" <${process.env.SMTP_USER}>`;
-        const mailOptions = {
+        await transporter.sendMail({
           from: fromAddress,
-          to: email,
-          subject: 'Your 2FA Login Code - Interplanetary TV',
+          to: user.email,
+          subject: 'Verify Your Email - Interplanetary TV',
           html: `
             <div style="font-family: Arial, sans-serif; max-width: 500px; margin: 0 auto; padding: 24px; border: 1px solid #1a1a2e; border-radius: 12px; background: #0b0c15; color: #ffffff;">
               <h2 style="color: #6366f1; text-align: center; margin-top: 0;">Interplanetary TV</h2>
-              <h3 style="color: #e2e8f0; text-align: center;">Login Verification</h3>
-              <p style="color: #94a3b8; text-align: center; font-size: 14px;">Use the verification code below to complete your login. It expires in 10 minutes.</p>
+              <h3 style="color: #e2e8f0; text-align: center;">Verify Your Email Address</h3>
+              <p style="color: #94a3b8; text-align: center; font-size: 14px;">Please verify your email to complete your account setup. Use the 6-digit code below (expires in 10 minutes).</p>
               <div style="background: rgba(99, 102, 241, 0.1); border: 1px solid #6366f1; border-radius: 8px; padding: 18px; text-align: center; margin: 24px 0;">
                 <span style="font-size: 36px; font-weight: 800; letter-spacing: 8px; color: #a5b4fc;">${otpCode}</span>
               </div>
-              <p style="color: #64748b; font-size: 12px; text-align: center; margin-bottom: 0;">If you did not request this login code, please secure your account immediately.</p>
+              <p style="color: #64748b; font-size: 12px; text-align: center; margin-bottom: 0;">If you did not request this code, please ignore this email.</p>
             </div>
           `
-        };
-        await transporter.sendMail(mailOptions);
-        console.log(`2FA Code successfully sent to ${email}`);
+        });
+        console.log(`Pending signup verification OTP sent to ${user.email}`);
       } else {
-        console.log(`[Email Simulation] 2FA Code for ${email}: ${otpCode}`);
+        console.log(`[Email Simulation] Pending signup OTP for ${user.email}: ${otpCode}`);
       }
     } catch (emailErr) {
-      console.error('Error sending 2FA email:', emailErr);
+      console.error('Error sending email verification OTP:', emailErr);
       return res.status(500).json({ msg: 'Error sending verification email. Please try again later.' });
     }
 
-    // Return requires2FA flag
-    res.json({ 
-      requires2FA: true, 
-      email: user.email, 
-      msg: 'Verification code sent to your email.' + (!smtpReady ? ' (Simulation Mode)' : ''),
+    return res.json({
+      requires2FA: true,
+      requiresEmailVerification: true,
+      email: user.email,
+      msg: 'Please verify your email to continue. A 6-digit code has been sent to your email.' + (!smtpReady ? ' (Simulation Mode)' : ''),
       ...(smtpReady ? {} : { simulationOtp: otpCode })
     });
 
@@ -253,7 +278,7 @@ router.post('/verify-2fa', async (req, res) => {
   }
 
   try {
-    let user = await User.findOne({ email });
+    let user = await User.findOne({ email: email.trim().toLowerCase() });
     if (!user) {
       return res.status(400).json({ msg: 'Invalid request' });
     }
@@ -265,7 +290,7 @@ router.post('/verify-2fa', async (req, res) => {
       return res.status(403).json({ msg: 'Access denied. You do not have permission to access the CMS.' });
     }
 
-    if (!user.twoFactorCode || user.twoFactorCode !== code) {
+    if (!user.twoFactorCode || user.twoFactorCode !== code.trim()) {
       return res.status(400).json({ msg: 'Invalid verification code' });
     }
 
@@ -273,7 +298,8 @@ router.post('/verify-2fa', async (req, res) => {
       return res.status(400).json({ msg: 'Verification code has expired' });
     }
 
-    // Code is valid. Clear it.
+    // Code is valid. Mark email verified and clear code.
+    user.isEmailVerified = true;
     user.twoFactorCode = undefined;
     user.twoFactorCodeExpires = undefined;
     await user.save();
@@ -309,7 +335,15 @@ router.post('/verify-2fa', async (req, res) => {
         res.json({ 
           token, 
           requirePasswordChange: user.mustChangePassword === true, 
-          user: { id: user.id, username: user.username, email: user.email, role: user.role, activePlans: user.activePlans } 
+          user: {
+            id: user.id,
+            username: user.username,
+            email: user.email,
+            mobile: user.mobile,
+            role: user.role,
+            activePlans: user.activePlans,
+            communitySubscription: user.communitySubscription
+          }
         });
       }
     );
